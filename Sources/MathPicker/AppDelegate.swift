@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let openNearCursorKey = "MathPicker.OpenNearCursor"
 
     private let viewModel = PickerViewModel()
+    private let tooltipModel = HoverTooltipModel()
     private let hotKey = GlobalHotKey()
     private var panel: FloatingPickerPanel?
     private var statusItem: NSStatusItem?
@@ -78,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let contentView = PickerContentView(
             viewModel: viewModel,
+            tooltipModel: tooltipModel,
             onRequestKeyFocus: { [weak self] in
                 self?.panel?.makeKey()
             }
@@ -217,6 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func hidePanel() {
+        tooltipModel.hideAll()
         panel?.orderOut(nil)
     }
 

@@ -1,62 +1,156 @@
 import AppKit
 import MathPickerCore
+import Observation
 import SwiftUI
 
-private struct HoveredTileInfo: Equatable {
-    let id: String
-    let symbol: MathSymbol
-    let frame: CGRect
+/// Isolated hover tooltip state so moving the pointer across tiles only re-renders the tiny tooltip overlay,
+/// never the main picker view or the symbol grid.
+@MainActor
+@Observable
+final class HoverTooltipModel {
+    struct TooltipItem: Equatable {
+        let entryID: String
+        let symbol: MathSymbol
+        let pointerInPanel: CGPoint
+        let panelSize: CGSize
+    }
+
+    var current: TooltipItem? = nil
+
+    func show(entryID: String, symbol: MathSymbol, pointerInPanel: CGPoint, panelSize: CGSize) {
+        current = TooltipItem(
+            entryID: entryID,
+            symbol: symbol,
+            pointerInPanel: pointerInPanel,
+            panelSize: panelSize
+        )
+    }
+
+    func hide(ifMatching entryID: String) {
+        if current?.entryID == entryID {
+            current = nil
+        }
+    }
+
+    func hideAll() {
+        if current != nil {
+            current = nil
+        }
+    }
+}
+
+private enum MathTypography {
+    static let expressionFont: Font = {
+        if NSFont(name: "STIXTwoMath-Regular", size: 24) != nil {
+            return .custom("STIXTwoMath-Regular", size: 24)
+        }
+        return .system(size: 24, weight: .regular, design: .serif)
+    }()
 }
 
 struct PickerContentView: View {
     @Bindable var viewModel: PickerViewModel
+    let tooltipModel: HoverTooltipModel
     let onRequestKeyFocus: () -> Void
 
     @FocusState private var searchFocused: Bool
-    @State private var hoveredTile: HoveredTileInfo? = nil
-    @State private var gridAreaSize: CGSize = .zero
-    @State private var tooltipSize: CGSize = .zero
 
-    private static let tileMinWidth: CGFloat = 46
-    private static let tileSpacing: CGFloat = 6
     private static let horizontalPadding: CGFloat = 12
 
-    private let gridColumns = [
-        GridItem(.adaptive(minimum: tileMinWidth, maximum: 54), spacing: tileSpacing)
-    ]
-
     var body: some View {
-        VStack(spacing: 0) {
-            searchBar
-                .padding(.top, 28)
-                .padding(.horizontal, Self.horizontalPadding)
-                .padding(.bottom, 10)
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                searchBar
+                    .padding(.top, 28)
+                    .padding(.horizontal, Self.horizontalPadding)
+                    .padding(.bottom, 10)
 
-            Divider()
-                .opacity(0.45)
+                Divider()
+                    .opacity(0.45)
 
-            symbolScrollArea
+                if viewModel.isSearching, let expression = viewModel.renderedExpressionSymbol {
+                    let entryID = "expression:\(expression.id)"
+                    ExpressionCardView(
+                        symbol: expression,
+                        isSelected: viewModel.selectedEntryID == entryID,
+                        onSelect: { action in
+                            tooltipModel.hideAll()
+                            viewModel.selectedIndex = 0
+                            viewModel.choose(expression, action: action)
+                        }
+                    )
+                    .padding(.horizontal, Self.horizontalPadding)
+                    .padding(.top, 10)
+                    .padding(.bottom, viewModel.searchResults.isEmpty ? 10 : 2)
+                }
+
+                if viewModel.isSearching && viewModel.renderedExpressionSymbol == nil && viewModel.searchResults.isEmpty {
+                    emptySearchState
+                } else if !viewModel.isSearching || !viewModel.searchResults.isEmpty {
+                    SymbolGridScrollView(
+                        sections: currentGridSections,
+                        selectedEntryID: viewModel.selectedEntryID,
+                        tooltipModel: tooltipModel,
+                        onColumnsChanged: { cols in
+                            if viewModel.gridColumnsCount != cols {
+                                viewModel.gridColumnsCount = cols
+                            }
+                        },
+                        onSelect: { symbol, entryID, action in
+                            tooltipModel.hideAll()
+                            if let idx = viewModel.visibleEntries.firstIndex(where: { $0.id == entryID }) {
+                                viewModel.selectedIndex = idx
+                            }
+                            viewModel.choose(symbol, action: action)
+                        }
+                    )
+                } else {
+                    Spacer(minLength: 0)
+                }
+            }
+
+            HoverTooltipOverlay(model: tooltipModel)
         }
         .frame(minWidth: 320, minHeight: 340)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { width in
-            let available = max(Self.tileMinWidth, width - Self.horizontalPadding * 2)
-            let cols = max(1, Int(floor((available + Self.tileSpacing) / (Self.tileMinWidth + Self.tileSpacing))))
-            if viewModel.gridColumnsCount != cols {
-                viewModel.gridColumnsCount = cols
-            }
-        }
         .onAppear {
             searchFocused = true
         }
         .onChange(of: viewModel.focusRequestID) {
-            hoveredTile = nil
+            tooltipModel.hideAll()
             searchFocused = true
         }
         .onChange(of: viewModel.query) {
-            hoveredTile = nil
+            tooltipModel.hideAll()
         }
+    }
+
+    private var currentGridSections: [SymbolGridSection] {
+        if viewModel.isSearching {
+            let count = viewModel.searchResults.count
+            let title = count == 1 ? "1 Match" : "\(count) Matches"
+            let hint = viewModel.renderedExpressionSymbol == nil ? "↵ insert · ⌥-click / ⌘C copy" : nil
+            return [SymbolGridSection(id: "search", title: title, trailingHint: hint, symbols: viewModel.searchResults)]
+        }
+
+        var sections: [SymbolGridSection] = []
+        sections.reserveCapacity(MathCategory.allCases.count + 1)
+        if !viewModel.recentSymbols.isEmpty {
+            sections.append(SymbolGridSection(
+                id: "recent",
+                title: "Recently Used",
+                trailingHint: nil,
+                symbols: viewModel.recentSymbols
+            ))
+        }
+        for category in MathCategory.allCases {
+            sections.append(SymbolGridSection(
+                id: category.rawValue,
+                title: category.displayTitle,
+                trailingHint: nil,
+                symbols: SymbolCatalog.symbols(in: category)
+            ))
+        }
+        return sections
     }
 
     // MARK: - Search Bar
@@ -98,223 +192,74 @@ struct PickerContentView: View {
         .glassEffect(.regular.interactive(), in: .capsule)
     }
 
-    // MARK: - Symbol Grid
-
-    private var symbolScrollArea: some View {
-        ZStack(alignment: .topLeading) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        if viewModel.isSearching {
-                            searchResultsContent
-                        } else {
-                            browseContent
-                        }
-                    }
-                    .padding(.horizontal, Self.horizontalPadding)
-                    .padding(.vertical, 10)
-                }
-                .onScrollPhaseChange { _, newPhase in
-                    if newPhase != .idle {
-                        hoveredTile = nil
-                    }
-                }
-                .onChange(of: viewModel.selectedEntry?.id) { _, newID in
-                    guard let newID else { return }
-                    proxy.scrollTo(newID, anchor: .center)
-                }
-            }
-
-            if let hovered = hoveredTile {
-                symbolTooltip(for: hovered)
-            }
-        }
-        .coordinateSpace(name: "gridArea")
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { newSize in
-            gridAreaSize = newSize
-        }
-    }
-
-    private func symbolTooltip(for hovered: HoveredTileInfo) -> some View {
-        let padding: CGFloat = 8
-        let gap: CGFloat = 6
-        let halfW = tooltipSize.width / 2
-        let halfH = tooltipSize.height / 2
-
-        let rawX = hovered.frame.midX
-        let minX = padding + halfW
-        let maxX = max(minX, gridAreaSize.width - padding - halfW)
-        let centerX = min(max(rawX, minX), maxX)
-
-        let fitsAbove = hovered.frame.minY >= (tooltipSize.height + gap + 6)
-        let centerY = fitsAbove
-            ? (hovered.frame.minY - gap - halfH)
-            : (hovered.frame.maxY + gap + halfH)
-
-        return HStack(spacing: 6) {
-            Text(hovered.symbol.name)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            if let latex = hovered.symbol.primaryLatex {
-                Text(latex)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
-        )
-        .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
-        .frame(maxWidth: max(120, gridAreaSize.width - padding * 2))
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { size in
-            tooltipSize = size
-        }
-        .position(x: centerX, y: centerY)
-        .opacity(tooltipSize.width > 0 ? 1 : 0)
-        .allowsHitTesting(false)
-    }
-
-    @ViewBuilder
-    private var searchResultsContent: some View {
-        let results = viewModel.searchResults
-        let expression = viewModel.renderedExpressionSymbol
-
-        if expression == nil && results.isEmpty {
-            VStack(spacing: 8) {
-                Image(systemName: "function")
-                    .font(.system(size: 26, weight: .light))
-                    .foregroundStyle(.tertiary)
-                Text("No matching symbols")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Text("Try “infinite”, “x^2 x^3”, “\\mathcal{F}_t”, or “\\hat{x}”")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 52)
-        } else {
-            if let expression {
-                let entryID = "expression:\(expression.id)"
-                ExpressionCardView(
-                    symbol: expression,
-                    isSelected: viewModel.selectedEntry?.id == entryID,
-                    onSelect: { action in
-                        hoveredTile = nil
-                        viewModel.selectedIndex = 0
-                        viewModel.choose(expression, action: action)
-                    }
-                )
-                .id(entryID)
-            }
-
-            if !results.isEmpty {
-                let indexOffset = expression == nil ? 0 : 1
-                HStack {
-                    Text(results.count == 1 ? "1 MATCH" : "\(results.count) MATCHES")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                    Spacer()
-                    if expression == nil {
-                        Text("↵ insert · ⌥-click / ⌘C copy")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-
-                LazyVGrid(columns: gridColumns, spacing: Self.tileSpacing) {
-                    ForEach(Array(results.enumerated()), id: \.element.id) { index, symbol in
-                        let entryID = "search:\(symbol.id)"
-                        SymbolTileView(
-                            entryID: entryID,
-                            symbol: symbol,
-                            isSelected: viewModel.selectedEntry?.id == entryID,
-                            onSelect: { action in
-                                hoveredTile = nil
-                                viewModel.selectedIndex = index + indexOffset
-                                viewModel.choose(symbol, action: action)
-                            },
-                            onHoverChange: { info in
-                                if let info {
-                                    hoveredTile = info
-                                } else if hoveredTile?.id == entryID {
-                                    hoveredTile = nil
-                                }
-                            }
-                        )
-                        .id(entryID)
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var browseContent: some View {
-        if !viewModel.recentSymbols.isEmpty {
-            sectionBlock(sectionID: "recent", title: "Recently Used", symbols: viewModel.recentSymbols)
-        }
-        ForEach(MathCategory.allCases) { category in
-            sectionBlock(
-                sectionID: category.rawValue,
-                title: category.displayTitle,
-                symbols: SymbolCatalog.symbols(in: category)
-            )
-        }
-    }
-
-    private func sectionBlock(sectionID: String, title: String, symbols: [MathSymbol]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased())
-                .font(.system(size: 10.5, weight: .semibold))
-                .tracking(0.4)
+    private var emptySearchState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "function")
+                .font(.system(size: 26, weight: .light))
                 .foregroundStyle(.tertiary)
-                .padding(.leading, 2)
-
-            LazyVGrid(columns: gridColumns, spacing: Self.tileSpacing) {
-                ForEach(symbols) { symbol in
-                    let entryID = "\(sectionID):\(symbol.id)"
-                    SymbolTileView(
-                        entryID: entryID,
-                        symbol: symbol,
-                        isSelected: viewModel.selectedEntry?.id == entryID,
-                        onSelect: { action in
-                            hoveredTile = nil
-                            viewModel.choose(symbol, action: action)
-                        },
-                        onHoverChange: { info in
-                            if let info {
-                                hoveredTile = info
-                            } else if hoveredTile?.id == entryID {
-                                hoveredTile = nil
-                            }
-                        }
-                    )
-                    .id(entryID)
-                }
-            }
+            Text("No matching symbols")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text("Try “infinite”, “x^2 x^3”, “\\mathcal{F}_t”, or “\\hat{x}”")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 16)
     }
 }
 
-private enum MathTypography {
-    static func mathFont(size: CGFloat) -> Font {
-        if NSFont(name: "STIXTwoMath-Regular", size: size) != nil {
-            return .custom("STIXTwoMath-Regular", size: size)
+private struct HoverTooltipOverlay: View {
+    let model: HoverTooltipModel
+    @State private var tooltipSize: CGSize = .zero
+
+    var body: some View {
+        if let item = model.current {
+            let padding: CGFloat = 8
+            let halfW = tooltipSize.width / 2
+            let halfH = tooltipSize.height / 2
+
+            let minX = padding + halfW
+            let maxX = max(minX, item.panelSize.width - padding - halfW)
+            let centerX = min(max(item.pointerInPanel.x, minX), maxX)
+
+            let minTopY: CGFloat = 80
+            let aboveY = item.pointerInPanel.y - 28 - halfH
+            let belowY = item.pointerInPanel.y + 28 + halfH
+            let centerY = aboveY - halfH >= minTopY ? aboveY : belowY
+
+            HStack(spacing: 6) {
+                Text(item.symbol.name)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                if let latex = item.symbol.primaryLatex {
+                    Text(latex)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+            )
+            .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
+            .frame(maxWidth: max(120, item.panelSize.width - padding * 2))
+            .onGeometryChange(for: CGSize.self) { proxy in
+                proxy.size
+            } action: { size in
+                tooltipSize = size
+            }
+            .position(x: centerX, y: centerY)
+            .opacity(tooltipSize.width > 0 ? 1 : 0)
+            .allowsHitTesting(false)
         }
-        return .system(size: size, weight: .regular, design: .serif)
     }
 }
 
@@ -332,7 +277,7 @@ private struct ExpressionCardView: View {
         } label: {
             HStack(spacing: 10) {
                 Text(symbol.glyph)
-                    .font(MathTypography.mathFont(size: 24))
+                    .font(MathTypography.expressionFont)
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -363,77 +308,5 @@ private struct ExpressionCardView: View {
         .onHover { hovering in
             isHovering = hovering
         }
-    }
-}
-
-private struct SymbolTileView: View {
-    let entryID: String
-    let symbol: MathSymbol
-    let isSelected: Bool
-    let onSelect: (SelectionAction) -> Void
-    let onHoverChange: (HoveredTileInfo?) -> Void
-
-    @State private var isHovering = false
-    @State private var tileFrame: CGRect = .zero
-
-    var body: some View {
-        Button {
-            let copyOnly = NSEvent.modifierFlags.contains(.option)
-            onSelect(copyOnly ? .copyToClipboard : .insertDirectly)
-        } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(backgroundColor)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(borderColor, lineWidth: isSelected ? 1.5 : 0.75)
-                    )
-
-                Text(symbol.displayGlyph)
-                    .font(MathTypography.mathFont(size: 22))
-                    .foregroundStyle(.primary)
-            }
-            .frame(height: 44)
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .named("gridArea"))
-        } action: { newFrame in
-            tileFrame = newFrame
-            if isHovering {
-                onHoverChange(HoveredTileInfo(id: entryID, symbol: symbol, frame: newFrame))
-            }
-        }
-        .onHover { hovering in
-            isHovering = hovering
-            if hovering {
-                onHoverChange(HoveredTileInfo(id: entryID, symbol: symbol, frame: tileFrame))
-            } else {
-                onHoverChange(nil)
-            }
-        }
-        .accessibilityLabel("\(symbol.name), \(symbol.glyph)")
-        .accessibilityHint("Inserts \(symbol.glyph), or Option-click to copy to clipboard")
-    }
-
-    private var backgroundColor: Color {
-        if isHovering {
-            return Color.accentColor.opacity(0.16)
-        }
-        if isSelected {
-            return Color.accentColor.opacity(0.11)
-        }
-        return Color.primary.opacity(0.045)
-    }
-
-    private var borderColor: Color {
-        if isSelected {
-            return Color.accentColor.opacity(0.75)
-        }
-        if isHovering {
-            return Color.accentColor.opacity(0.35)
-        }
-        return Color.primary.opacity(0.07)
     }
 }

@@ -26,17 +26,46 @@ final class PickerViewModel {
         }
     }
 
-    var selectedIndex: Int = 0
-    var hasKeyboardSelection: Bool = false
+    var selectedIndex: Int = 0 {
+        didSet {
+            if oldValue != selectedIndex {
+                updateSelectedEntry()
+            }
+        }
+    }
+
+    var hasKeyboardSelection: Bool = false {
+        didSet {
+            if oldValue != hasKeyboardSelection {
+                updateSelectedEntry()
+            }
+        }
+    }
+
     var gridColumnsCount: Int = 6
     private(set) var renderedExpressionSymbol: MathSymbol? = nil
     private(set) var searchResults: [MathSymbol] = SymbolCatalog.all
     private(set) var recentSymbols: [MathSymbol] = []
+    private(set) var visibleEntries: [BrowseTileEntry] = []
+    private(set) var selectedEntryID: String? = nil
     private(set) var focusRequestID: Int = 0
     var onSymbolChosen: ((MathSymbol, SelectionAction) -> Void)?
 
     private let engine: SymbolSearchEngine
     private let recentsStore: RecentsStore
+
+    /// Precomputed browse entries for the static catalog (built once; never reallocated during scroll).
+    private static let staticCatalogBrowseEntries: [BrowseTileEntry] = {
+        var entries: [BrowseTileEntry] = []
+        entries.reserveCapacity(SymbolCatalog.all.count)
+        for category in MathCategory.allCases {
+            let sectionID = category.rawValue
+            for symbol in SymbolCatalog.symbols(in: category) {
+                entries.append(BrowseTileEntry(sectionID: sectionID, symbol: symbol))
+            }
+        }
+        return entries
+    }()
 
     init(
         engine: SymbolSearchEngine = SymbolSearchEngine(),
@@ -52,39 +81,11 @@ final class PickerViewModel {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Flat list of visible entries matching visual order (expression card first if present, then grid tiles).
-    var visibleEntries: [BrowseTileEntry] {
-        if isSearching {
-            var entries: [BrowseTileEntry] = []
-            if let renderedExpressionSymbol {
-                entries.append(BrowseTileEntry(sectionID: "expression", symbol: renderedExpressionSymbol))
-            }
-            entries.append(contentsOf: searchResults.map { BrowseTileEntry(sectionID: "search", symbol: $0) })
-            return entries
-        }
-        var entries: [BrowseTileEntry] = []
-        if !recentSymbols.isEmpty {
-            entries.append(contentsOf: recentSymbols.map { BrowseTileEntry(sectionID: "recent", symbol: $0) })
-        }
-        for category in MathCategory.allCases {
-            let sectionID = category.rawValue
-            entries.append(contentsOf: SymbolCatalog.symbols(in: category).map {
-                BrowseTileEntry(sectionID: sectionID, symbol: $0)
-            })
-        }
-        return entries
-    }
-
-    var selectedEntry: BrowseTileEntry? {
-        let entries = visibleEntries
-        guard !entries.isEmpty else { return nil }
-        guard isSearching || hasKeyboardSelection else { return nil }
-        let clamped = min(max(0, selectedIndex), entries.count - 1)
-        return entries[clamped]
-    }
-
     var selectedSymbol: MathSymbol? {
-        selectedEntry?.symbol
+        guard !visibleEntries.isEmpty else { return nil }
+        guard isSearching || hasKeyboardSelection else { return nil }
+        let clamped = min(max(0, selectedIndex), visibleEntries.count - 1)
+        return visibleEntries[clamped].symbol
     }
 
     func choose(_ symbol: MathSymbol, action: SelectionAction) {
@@ -96,6 +97,9 @@ final class PickerViewModel {
         if SymbolCatalog.byID[symbol.id] != nil {
             recentsStore.record(symbol)
             recentSymbols = recentsStore.recentSymbols
+            if !isSearching {
+                rebuildVisibleEntries()
+            }
         }
         onSymbolChosen?(symbol, action)
     }
@@ -185,6 +189,9 @@ final class PickerViewModel {
     func clearRecents() {
         recentsStore.clear()
         recentSymbols = []
+        if !isSearching {
+            rebuildVisibleEntries()
+        }
     }
 
     func requestSearchFocus() {
@@ -216,7 +223,42 @@ final class PickerViewModel {
             renderedExpressionSymbol = nil
         }
 
+        rebuildVisibleEntries()
         selectedIndex = 0
         hasKeyboardSelection = isSearching
+        updateSelectedEntry()
+    }
+
+    private func rebuildVisibleEntries() {
+        if isSearching {
+            var entries: [BrowseTileEntry] = []
+            entries.reserveCapacity(searchResults.count + (renderedExpressionSymbol == nil ? 0 : 1))
+            if let renderedExpressionSymbol {
+                entries.append(BrowseTileEntry(sectionID: "expression", symbol: renderedExpressionSymbol))
+            }
+            for symbol in searchResults {
+                entries.append(BrowseTileEntry(sectionID: "search", symbol: symbol))
+            }
+            visibleEntries = entries
+        } else if recentSymbols.isEmpty {
+            visibleEntries = Self.staticCatalogBrowseEntries
+        } else {
+            var entries: [BrowseTileEntry] = []
+            entries.reserveCapacity(recentSymbols.count + Self.staticCatalogBrowseEntries.count)
+            for symbol in recentSymbols {
+                entries.append(BrowseTileEntry(sectionID: "recent", symbol: symbol))
+            }
+            entries.append(contentsOf: Self.staticCatalogBrowseEntries)
+            visibleEntries = entries
+        }
+    }
+
+    private func updateSelectedEntry() {
+        guard !visibleEntries.isEmpty, isSearching || hasKeyboardSelection else {
+            selectedEntryID = nil
+            return
+        }
+        let clamped = min(max(0, selectedIndex), visibleEntries.count - 1)
+        selectedEntryID = visibleEntries[clamped].id
     }
 }
