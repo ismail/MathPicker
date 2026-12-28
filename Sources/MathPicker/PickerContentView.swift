@@ -2,11 +2,20 @@ import AppKit
 import MathPickerCore
 import SwiftUI
 
+private struct HoveredTileInfo: Equatable {
+    let id: String
+    let symbol: MathSymbol
+    let frame: CGRect
+}
+
 struct PickerContentView: View {
     @Bindable var viewModel: PickerViewModel
     let onRequestKeyFocus: () -> Void
 
     @FocusState private var searchFocused: Bool
+    @State private var hoveredTile: HoveredTileInfo? = nil
+    @State private var gridAreaSize: CGSize = .zero
+    @State private var tooltipSize: CGSize = .zero
 
     private static let tileMinWidth: CGFloat = 46
     private static let tileSpacing: CGFloat = 6
@@ -42,7 +51,11 @@ struct PickerContentView: View {
             searchFocused = true
         }
         .onChange(of: viewModel.focusRequestID) {
+            hoveredTile = nil
             searchFocused = true
+        }
+        .onChange(of: viewModel.query) {
+            hoveredTile = nil
         }
     }
 
@@ -88,23 +101,88 @@ struct PickerContentView: View {
     // MARK: - Symbol Grid
 
     private var symbolScrollArea: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if viewModel.isSearching {
-                        searchResultsContent
-                    } else {
-                        browseContent
+        ZStack(alignment: .topLeading) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if viewModel.isSearching {
+                            searchResultsContent
+                        } else {
+                            browseContent
+                        }
+                    }
+                    .padding(.horizontal, Self.horizontalPadding)
+                    .padding(.vertical, 10)
+                }
+                .onScrollPhaseChange { _, newPhase in
+                    if newPhase != .idle {
+                        hoveredTile = nil
                     }
                 }
-                .padding(.horizontal, Self.horizontalPadding)
-                .padding(.vertical, 10)
+                .onChange(of: viewModel.selectedEntry?.id) { _, newID in
+                    guard let newID else { return }
+                    proxy.scrollTo(newID, anchor: .center)
+                }
             }
-            .onChange(of: viewModel.selectedEntry?.id) { _, newID in
-                guard let newID else { return }
-                proxy.scrollTo(newID, anchor: .center)
+
+            if let hovered = hoveredTile {
+                symbolTooltip(for: hovered)
             }
         }
+        .coordinateSpace(name: "gridArea")
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { newSize in
+            gridAreaSize = newSize
+        }
+    }
+
+    private func symbolTooltip(for hovered: HoveredTileInfo) -> some View {
+        let padding: CGFloat = 8
+        let gap: CGFloat = 6
+        let halfW = tooltipSize.width / 2
+        let halfH = tooltipSize.height / 2
+
+        let rawX = hovered.frame.midX
+        let minX = padding + halfW
+        let maxX = max(minX, gridAreaSize.width - padding - halfW)
+        let centerX = min(max(rawX, minX), maxX)
+
+        let fitsAbove = hovered.frame.minY >= (tooltipSize.height + gap + 6)
+        let centerY = fitsAbove
+            ? (hovered.frame.minY - gap - halfH)
+            : (hovered.frame.maxY + gap + halfH)
+
+        return HStack(spacing: 6) {
+            Text(hovered.symbol.name)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            if let latex = hovered.symbol.primaryLatex {
+                Text(latex)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
+        .frame(maxWidth: max(120, gridAreaSize.width - padding * 2))
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { size in
+            tooltipSize = size
+        }
+        .position(x: centerX, y: centerY)
+        .opacity(tooltipSize.width > 0 ? 1 : 0)
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder
@@ -134,6 +212,7 @@ struct PickerContentView: View {
                     symbol: expression,
                     isSelected: viewModel.selectedEntry?.id == entryID,
                     onSelect: { action in
+                        hoveredTile = nil
                         viewModel.selectedIndex = 0
                         viewModel.choose(expression, action: action)
                     }
@@ -159,11 +238,20 @@ struct PickerContentView: View {
                     ForEach(Array(results.enumerated()), id: \.element.id) { index, symbol in
                         let entryID = "search:\(symbol.id)"
                         SymbolTileView(
+                            entryID: entryID,
                             symbol: symbol,
                             isSelected: viewModel.selectedEntry?.id == entryID,
                             onSelect: { action in
+                                hoveredTile = nil
                                 viewModel.selectedIndex = index + indexOffset
                                 viewModel.choose(symbol, action: action)
+                            },
+                            onHoverChange: { info in
+                                if let info {
+                                    hoveredTile = info
+                                } else if hoveredTile?.id == entryID {
+                                    hoveredTile = nil
+                                }
                             }
                         )
                         .id(entryID)
@@ -199,10 +287,19 @@ struct PickerContentView: View {
                 ForEach(symbols) { symbol in
                     let entryID = "\(sectionID):\(symbol.id)"
                     SymbolTileView(
+                        entryID: entryID,
                         symbol: symbol,
                         isSelected: viewModel.selectedEntry?.id == entryID,
                         onSelect: { action in
+                            hoveredTile = nil
                             viewModel.choose(symbol, action: action)
+                        },
+                        onHoverChange: { info in
+                            if let info {
+                                hoveredTile = info
+                            } else if hoveredTile?.id == entryID {
+                                hoveredTile = nil
+                            }
                         }
                     )
                     .id(entryID)
@@ -266,16 +363,18 @@ private struct ExpressionCardView: View {
         .onHover { hovering in
             isHovering = hovering
         }
-        .help("Insert \(symbol.glyph) (⌥-click to copy)")
     }
 }
 
 private struct SymbolTileView: View {
+    let entryID: String
     let symbol: MathSymbol
     let isSelected: Bool
     let onSelect: (SelectionAction) -> Void
+    let onHoverChange: (HoveredTileInfo?) -> Void
 
     @State private var isHovering = false
+    @State private var tileFrame: CGRect = .zero
 
     var body: some View {
         Button {
@@ -298,10 +397,22 @@ private struct SymbolTileView: View {
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named("gridArea"))
+        } action: { newFrame in
+            tileFrame = newFrame
+            if isHovering {
+                onHoverChange(HoveredTileInfo(id: entryID, symbol: symbol, frame: newFrame))
+            }
+        }
         .onHover { hovering in
             isHovering = hovering
+            if hovering {
+                onHoverChange(HoveredTileInfo(id: entryID, symbol: symbol, frame: tileFrame))
+            } else {
+                onHoverChange(nil)
+            }
         }
-        .help("\(symbol.name) (\(symbol.primaryLatex ?? symbol.searchHint)) — click to insert, ⌥-click to copy")
         .accessibilityLabel("\(symbol.name), \(symbol.glyph)")
         .accessibilityHint("Inserts \(symbol.glyph), or Option-click to copy to clipboard")
     }

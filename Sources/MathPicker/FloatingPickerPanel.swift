@@ -46,6 +46,7 @@ final class FloatingPickerPanel: NSPanel {
         isFloatingPanel = true
         level = .floating
         hidesOnDeactivate = false
+        allowsToolTipsWhenApplicationIsInactive = true
         isReleasedWhenClosed = false
         isMovableByWindowBackground = true
         becomesKeyOnlyIfNeeded = true
