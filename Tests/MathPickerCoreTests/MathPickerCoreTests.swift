@@ -341,9 +341,34 @@ struct MathExpressionRendererTests {
         #expect(MathExpressionRenderer.render("x_") == nil)
         #expect(MathExpressionRenderer.render("x^{2") == nil)
         #expect(MathExpressionRenderer.render("x_q") == nil)
-        #expect(MathExpressionRenderer.render("x^q") == nil)
+        #expect(MathExpressionRenderer.render("x^q", supportsGlyph: { _ in false }) == nil)
         // Partial conversion keeps unsupported script literal rather than dropping characters.
         #expect(MathExpressionRenderer.render("x^2 + y_q") == "x² + y_q")
+    }
+
+    @Test("Supports Unicode 6.1 through Unicode 18.0 math symbols and subscripts")
+    func unicode18Support() {
+        // Unicode 6.1 true math diagonals
+        #expect(SymbolCatalog.byID["⟋"]?.latexCommands.contains(#"\diagup"#) == true)
+        #expect(SymbolCatalog.byID["⟍"]?.latexCommands.contains(#"\diagdown"#) == true)
+        #expect(GlyphAvailability.isSupported("⟋"))
+        #expect(GlyphAvailability.isSupported("⟍"))
+
+        // Unicode 18.0 subscripts (w, y, z) and Unicode 14.0 superscript q in catalog & expression renderer
+        #expect(SymbolCatalog.byID["\u{209D}"] != nil)
+        #expect(SymbolCatalog.byID["\u{209E}"] != nil)
+        #expect(SymbolCatalog.byID["\u{209F}"] != nil)
+        #expect(SymbolCatalog.byID["\u{107A5}"] != nil)
+        #expect(SymbolCatalog.byID["\u{1D6A6}"] != nil)
+
+        #expect(
+            MathExpressionRenderer.render("x_w + y_y + z_z + a^q", supportsGlyph: { _ in true })
+                == "x\u{209D} + y\u{209E} + z\u{209F} + a\u{107A5}"
+        )
+
+        // When font lacks glyphs for newer scalars, renderer keeps scripts literal instead of emitting LastResort boxes.
+        #expect(MathExpressionRenderer.render("x_w", supportsGlyph: { _ in false }) == nil)
+        #expect(SymbolCatalog.available.allSatisfy { GlyphAvailability.isSupported($0.glyph) })
     }
 }
 

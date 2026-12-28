@@ -143,11 +143,13 @@ struct PickerContentView: View {
             ))
         }
         for category in MathCategory.allCases {
+            let symbols = SymbolCatalog.availableSymbols(in: category)
+            guard !symbols.isEmpty else { continue }
             sections.append(SymbolGridSection(
                 id: category.rawValue,
                 title: category.displayTitle,
                 trailingHint: nil,
-                symbols: SymbolCatalog.symbols(in: category)
+                symbols: symbols
             ))
         }
         return sections

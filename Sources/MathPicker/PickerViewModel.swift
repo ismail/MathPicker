@@ -44,7 +44,7 @@ final class PickerViewModel {
 
     var gridColumnsCount: Int = 6
     private(set) var renderedExpressionSymbol: MathSymbol? = nil
-    private(set) var searchResults: [MathSymbol] = SymbolCatalog.all
+    private(set) var searchResults: [MathSymbol] = SymbolCatalog.available
     private(set) var recentSymbols: [MathSymbol] = []
     private(set) var visibleEntries: [BrowseTileEntry] = []
     private(set) var selectedEntryID: String? = nil
@@ -54,13 +54,13 @@ final class PickerViewModel {
     private let engine: SymbolSearchEngine
     private let recentsStore: RecentsStore
 
-    /// Precomputed browse entries for the static catalog (built once; never reallocated during scroll).
+    /// Precomputed browse entries for the available catalog (built once; never reallocated during scroll).
     private static let staticCatalogBrowseEntries: [BrowseTileEntry] = {
         var entries: [BrowseTileEntry] = []
-        entries.reserveCapacity(SymbolCatalog.all.count)
+        entries.reserveCapacity(SymbolCatalog.available.count)
         for category in MathCategory.allCases {
             let sectionID = category.rawValue
-            for symbol in SymbolCatalog.symbols(in: category) {
+            for symbol in SymbolCatalog.availableSymbols(in: category) {
                 entries.append(BrowseTileEntry(sectionID: sectionID, symbol: symbol))
             }
         }
@@ -68,7 +68,7 @@ final class PickerViewModel {
     }()
 
     init(
-        engine: SymbolSearchEngine = SymbolSearchEngine(),
+        engine: SymbolSearchEngine = SymbolSearchEngine(symbols: SymbolCatalog.available),
         recentsStore: RecentsStore = RecentsStore()
     ) {
         self.engine = engine

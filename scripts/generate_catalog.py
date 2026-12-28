@@ -41,13 +41,25 @@ def dedupe_preserve(items: list[str]) -> list[str]:
     return out
 
 
+# Verified Unicode 18.0 (Sep 2026) codepoints not yet present in Python's Unicode 17.0 unicodedata.
+UNICODE_18_CODEPOINTS: set[int] = {
+    0x209D,   # LATIN SUBSCRIPT SMALL LETTER W
+    0x209E,   # LATIN SUBSCRIPT SMALL LETTER Y
+    0x209F,   # LATIN SUBSCRIPT SMALL LETTER Z
+    0x1D6A6,  # MATHEMATICAL ITALIC SMALL LIGATURE LONG S WITH DESCENDER S
+}
+
+
 def validate_glyph(glyph: str) -> None:
     if not glyph:
         raise ValueError("Empty glyph")
     for ch in glyph:
+        cp = ord(ch)
+        if cp in UNICODE_18_CODEPOINTS:
+            continue
         cat = unicodedata.category(ch)
         if cat in ("Cn", "Cs", "Co", "Cc"):
-            raise ValueError(f"Invalid Unicode character U+{ord(ch):04X} ({cat}) in {glyph!r}")
+            raise ValueError(f"Invalid Unicode character U+{cp:04X} ({cat}) in {glyph!r}")
 
 
 class CatalogBuilder:
@@ -435,6 +447,7 @@ def populate(b: CatalogBuilder) -> None:
         ("ⅈ", "Imaginary Unit I", ["\\ii"], ["imaginary"], ["complex"], 1),
         ("ⅉ", "Imaginary Unit J", ["\\jj"], ["imaginary"], ["complex"], 1),
         ("ℼ", "Double-Struck Small Pi", ["\\mathbb{\\pi}"], ["bbpi"], ["pi"], 1),
+        ("\U0001D6A6", "Cossic Sursolidum (Fifth Power)", ["\\sursolidum"], ["cossic"], ["fifth power", "unicode 18"], 2),
         ("ℽ", "Double-Struck Small Gamma", ["\\mathbb{\\gamma}"], ["bbgamma"], ["gamma"], 1),
         ("ℾ", "Double-Struck Capital Gamma", ["\\mathbb{\\Gamma}"], ["bbGamma"], ["Gamma"], 1),
         ("ℿ", "Double-Struck Capital Pi", ["\\mathbb{\\Pi}"], ["bbPi"], ["Pi"], 1),
@@ -876,8 +889,9 @@ def populate(b: CatalogBuilder) -> None:
         ("£", "Pound Sign", ["\\pounds", "\\mathsterling"], ["pound", "sterling"], [], 1),
         ("¥", "Yen Sign", ["\\yen"], ["yen"], [], 1),
         ("€", "Euro Sign", ["\\euro"], ["euro"], [], 1),
-        ("╱", "Box Drawings Light Diagonal Upper Right", ["\\diagup"], [], ["diagonal"], 1),
-        ("╲", "Box Drawings Light Diagonal Upper Left", ["\\diagdown"], [], ["diagonal"], 1),
+        ("⟋", "Mathematical Rising Diagonal", ["\\diagup"], [], ["diagonal"], 1),
+        ("⟍", "Mathematical Falling Diagonal", ["\\diagdown"], [], ["diagonal"], 1),
+        ("⯾", "Reversed Right Angle", ["\\revrightangle"], [], ["geometry", "angle"], 1),
         ("⌀", "Diameter Sign", ["\\diameter"], ["diameter"], ["circle"], 1),
         ("♀", "Female Sign (Venus)", ["\\female", "\\venus"], [], [], 1),
         ("♂", "Male Sign (Mars)", ["\\male", "\\mars"], [], [], 1),
@@ -924,6 +938,7 @@ def populate(b: CatalogBuilder) -> None:
         ("ᵐ", "Superscript m", ["^{m}"], ["^m", "supm"], [], 1),
         ("ᵒ", "Superscript o", ["^{o}"], ["^o", "supo"], [], 1),
         ("ᵖ", "Superscript p", ["^{p}"], ["^p", "supp"], [], 1),
+        ("\U000107A5", "Superscript q", ["^{q}"], ["^q", "supq"], ["unicode 14"], 1),
         ("ʳ", "Superscript r", ["^{r}"], ["^r", "supr"], [], 1),
         ("ˢ", "Superscript s", ["^{s}"], ["^s", "sups"], [], 1),
         ("ᵗ", "Superscript t", ["^{t}"], ["^t", "supt"], [], 1),
@@ -973,7 +988,10 @@ def populate(b: CatalogBuilder) -> None:
         ("ₜ", "Subscript t", ["_{t}"], ["_t", "subt"], ["time"], 1),
         ("ᵤ", "Subscript u", ["_{u}"], ["_u", "subu"], [], 1),
         ("ᵥ", "Subscript v", ["_{v}"], ["_v", "subv"], [], 1),
+        ("\u209d", "Subscript w", ["_{w}"], ["_w", "subw"], ["unicode 18"], 1),
         ("ₓ", "Subscript x", ["_{x}"], ["_x", "subx"], [], 1),
+        ("\u209e", "Subscript y", ["_{y}"], ["_y", "suby"], ["unicode 18"], 1),
+        ("\u209f", "Subscript z", ["_{z}"], ["_z", "subz"], ["unicode 18"], 1),
         ("ᵦ", "Subscript Beta", ["_{\\beta}"], ["_beta", "subbeta"], [], 1),
         ("ᵧ", "Subscript Gamma", ["_{\\gamma}"], ["_gamma", "subgamma"], [], 1),
         ("ᵨ", "Subscript Rho", ["_{\\rho}"], ["_rho", "subrho"], [], 1),

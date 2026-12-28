@@ -19,7 +19,7 @@ public enum MathExpressionRenderer {
         "a": "ᵃ", "b": "ᵇ", "c": "ᶜ", "d": "ᵈ", "e": "ᵉ",
         "f": "ᶠ", "g": "ᵍ", "h": "ʰ", "i": "ⁱ", "j": "ʲ",
         "k": "ᵏ", "l": "ˡ", "m": "ᵐ", "n": "ⁿ", "o": "ᵒ",
-        "p": "ᵖ", "r": "ʳ", "s": "ˢ", "t": "ᵗ", "u": "ᵘ",
+        "p": "ᵖ", "q": "\u{107A5}", "r": "ʳ", "s": "ˢ", "t": "ᵗ", "u": "ᵘ",
         "v": "ᵛ", "w": "ʷ", "x": "ˣ", "y": "ʸ", "z": "ᶻ",
         "A": "ᴬ", "B": "ᴮ", "D": "ᴰ", "E": "ᴱ", "G": "ᴳ",
         "H": "ᴴ", "I": "ᴵ", "J": "ᴶ", "K": "ᴷ", "L": "ᴸ",
@@ -35,7 +35,7 @@ public enum MathExpressionRenderer {
         "a": "ₐ", "e": "ₑ", "h": "ₕ", "i": "ᵢ", "j": "ⱼ",
         "k": "ₖ", "l": "ₗ", "m": "ₘ", "n": "ₙ", "o": "ₒ",
         "p": "ₚ", "r": "ᵣ", "s": "ₛ", "t": "ₜ", "u": "ᵤ",
-        "v": "ᵥ", "x": "ₓ",
+        "v": "ᵥ", "w": "\u{209D}", "x": "ₓ", "y": "\u{209E}", "z": "\u{209F}",
         "β": "ᵦ", "γ": "ᵧ", "ρ": "ᵨ", "φ": "ᵩ", "ϕ": "ᵩ", "χ": "ᵪ",
     ]
 
@@ -159,7 +159,12 @@ public enum MathExpressionRenderer {
 
     /// Renders `input` into a Unicode math expression if it contains convertible scripts (`^`, `_`)
     /// or inline LaTeX syntax. Returns `nil` when no transformation occurs.
-    public static func render(_ input: String) -> String? {
+    /// - Parameter supportsGlyph: Availability filter for rendered super/subscript glyphs
+    ///   (defaults to live system font support so missing Unicode 18.0 glyphs never show LastResort boxes).
+    public static func render(
+        _ input: String,
+        supportsGlyph: (Character) -> Bool = { GlyphAvailability.isSupported(String($0)) }
+    ) -> String? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -170,7 +175,7 @@ public enum MathExpressionRenderer {
         }
 
         let chars = Array(body)
-        let (parsed, parsedChanged) = parseSequence(chars, start: 0, end: chars.count)
+        let (parsed, parsedChanged) = parseSequence(chars, start: 0, end: chars.count, supportsGlyph: supportsGlyph)
         let changed = strippedDelimiters || parsedChanged
         guard changed, !parsed.isEmpty else {
             return nil
@@ -274,7 +279,12 @@ public enum MathExpressionRenderer {
 
     // MARK: - Recursive Descent Parser
 
-    private static func parseSequence(_ chars: [Character], start: Int, end: Int) -> (String, Bool) {
+    private static func parseSequence(
+        _ chars: [Character],
+        start: Int,
+        end: Int,
+        supportsGlyph: (Character) -> Bool
+    ) -> (String, Bool) {
         var output = ""
         var changed = false
         var i = start
@@ -283,14 +293,14 @@ public enum MathExpressionRenderer {
             let ch = chars[i]
 
             if ch == "\\" {
-                let (token, nextIndex, didChange) = parseLatexCommand(chars, at: i, end: end)
+                let (token, nextIndex, didChange) = parseLatexCommand(chars, at: i, end: end, supportsGlyph: supportsGlyph)
                 output.append(token)
                 changed = changed || didChange
                 i = nextIndex
             } else if ch == "^" || ch == "_" {
                 let isSuper = (ch == "^")
                 let map = isSuper ? superscriptMap : subscriptMap
-                let (converted, nextIndex, didChange) = parseScript(chars, at: i, end: end, map: map)
+                let (converted, nextIndex, didChange) = parseScript(chars, at: i, end: end, map: map, supportsGlyph: supportsGlyph)
                 output.append(converted)
                 changed = changed || didChange
                 i = nextIndex
@@ -304,7 +314,12 @@ public enum MathExpressionRenderer {
     }
 
     /// Parses a LaTeX command starting at `chars[index] == "\\"`.
-    private static func parseLatexCommand(_ chars: [Character], at index: Int, end: Int) -> (String, Int, Bool) {
+    private static func parseLatexCommand(
+        _ chars: [Character],
+        at index: Int,
+        end: Int,
+        supportsGlyph: (Character) -> Bool
+    ) -> (String, Int, Bool) {
         let nameStart = index + 1
         guard nameStart < end else {
             return ("\\", end, false)
@@ -363,7 +378,7 @@ public enum MathExpressionRenderer {
             }
             if targetStart < end {
                 if chars[targetStart] == "\\" {
-                    let (targetGlyph, afterTarget, didResolve) = parseLatexCommand(chars, at: targetStart, end: end)
+                    let (targetGlyph, afterTarget, didResolve) = parseLatexCommand(chars, at: targetStart, end: end, supportsGlyph: supportsGlyph)
                     if didResolve, let negated = negatedPairs[targetGlyph] {
                         return (negated, afterTarget, true)
                     }
@@ -379,7 +394,7 @@ public enum MathExpressionRenderer {
         // 0d. \pmod{n} -> (mod n)
         if commandName == "pmod",
            let (argChars, afterArg) = readBraceGroup(chars, at: nameEnd, end: end) {
-            let (inner, _) = parseSequence(argChars, start: 0, end: argChars.count)
+            let (inner, _) = parseSequence(argChars, start: 0, end: argChars.count, supportsGlyph: supportsGlyph)
             return ("(mod \(inner))", afterArg, true)
         }
 
@@ -391,7 +406,7 @@ public enum MathExpressionRenderer {
             if commandName == "mathrm", let exact = latexLookup[directForm] {
                 return (exact, afterArg, true)
             }
-            let (inner, _) = parseSequence(argChars, start: 0, end: argChars.count)
+            let (inner, _) = parseSequence(argChars, start: 0, end: argChars.count, supportsGlyph: supportsGlyph)
             return (inner, afterArg, true)
         }
 
@@ -404,8 +419,8 @@ public enum MathExpressionRenderer {
         if commandName == "frac" {
             if let (numChars, afterNum) = readBraceGroup(chars, at: nameEnd, end: end),
                let (denChars, afterDen) = readBraceGroup(chars, at: afterNum, end: end) {
-                let (num, _) = parseSequence(numChars, start: 0, end: numChars.count)
-                let (den, _) = parseSequence(denChars, start: 0, end: denChars.count)
+                let (num, _) = parseSequence(numChars, start: 0, end: numChars.count, supportsGlyph: supportsGlyph)
+                let (den, _) = parseSequence(denChars, start: 0, end: denChars.count, supportsGlyph: supportsGlyph)
                 let key = "\(num)/\(den)"
                 if let vulgar = vulgarFractions[key] {
                     return (vulgar, afterDen, true)
@@ -417,7 +432,7 @@ public enum MathExpressionRenderer {
         // 2. \sqrt{arg}
         if commandName == "sqrt" {
             if let (argChars, afterArg) = readBraceGroup(chars, at: nameEnd, end: end) {
-                let (inner, _) = parseSequence(argChars, start: 0, end: argChars.count)
+                let (inner, _) = parseSequence(argChars, start: 0, end: argChars.count, supportsGlyph: supportsGlyph)
                 let rendered = inner.count <= 1 ? "√\(inner)" : "√(\(inner))"
                 return (rendered, afterArg, true)
             }
@@ -426,7 +441,7 @@ public enum MathExpressionRenderer {
         // 3. Combining accents with argument: \hat{x}, \vec{v}, \hat{\theta}, etc.
         if let combining = accentCombiningMap[commandName],
            let (argChars, afterArg) = readBraceGroup(chars, at: nameEnd, end: end) {
-            let (inner, _) = parseSequence(argChars, start: 0, end: argChars.count)
+            let (inner, _) = parseSequence(argChars, start: 0, end: argChars.count, supportsGlyph: supportsGlyph)
             if !inner.isEmpty {
                 return (inner + combining, afterArg, true)
             }
@@ -473,7 +488,8 @@ public enum MathExpressionRenderer {
         _ chars: [Character],
         at index: Int,
         end: Int,
-        map: [Character: Character]
+        map: [Character: Character],
+        supportsGlyph: (Character) -> Bool
     ) -> (String, Int, Bool) {
         let marker = chars[index]
         let next = index + 1
@@ -490,8 +506,8 @@ public enum MathExpressionRenderer {
             guard !innerChars.isEmpty else {
                 return (String(chars[index..<afterBrace]), afterBrace, false)
             }
-            let (resolved, innerChanged) = parseSequence(innerChars, start: 0, end: innerChars.count)
-            if let mapped = convertString(resolved, using: map) {
+            let (resolved, innerChanged) = parseSequence(innerChars, start: 0, end: innerChars.count, supportsGlyph: supportsGlyph)
+            if let mapped = convertString(resolved, using: map, supportsGlyph: supportsGlyph) {
                 return (mapped, afterBrace, true)
             }
             if innerChanged {
@@ -503,8 +519,8 @@ public enum MathExpressionRenderer {
 
         // Case B: LaTeX command directly after `^` or `_`, e.g. `x^\beta` or `x_\theta`
         if chars[next] == "\\" {
-            let (resolved, afterCmd, didResolve) = parseLatexCommand(chars, at: next, end: end)
-            if didResolve, let mapped = convertString(resolved, using: map) {
+            let (resolved, afterCmd, didResolve) = parseLatexCommand(chars, at: next, end: end, supportsGlyph: supportsGlyph)
+            if didResolve, let mapped = convertString(resolved, using: map, supportsGlyph: supportsGlyph) {
                 return (mapped, afterCmd, true)
             }
             return (String(marker) + resolved, afterCmd, didResolve)
@@ -519,12 +535,12 @@ public enum MathExpressionRenderer {
                     endNum += 1
                 }
                 let raw = String(chars[next..<endNum])
-                if let mapped = convertString(raw, using: map) {
+                if let mapped = convertString(raw, using: map, supportsGlyph: supportsGlyph) {
                     return (mapped, endNum, true)
                 }
             } else if chars[afterSign].isLetter {
                 let raw = String(chars[next...afterSign])
-                if let mapped = convertString(raw, using: map) {
+                if let mapped = convertString(raw, using: map, supportsGlyph: supportsGlyph) {
                     return (mapped, afterSign + 1, true)
                 }
             }
@@ -537,14 +553,14 @@ public enum MathExpressionRenderer {
                 endNum += 1
             }
             let raw = String(chars[next..<endNum])
-            if let mapped = convertString(raw, using: map) {
+            if let mapped = convertString(raw, using: map, supportsGlyph: supportsGlyph) {
                 return (mapped, endNum, true)
             }
             return (String(chars[index..<endNum]), endNum, false)
         }
 
         // Case E: Single character (e.g. `x^n`, `A^T`, `x_i`)
-        if let mapped = map[chars[next]] {
+        if let mapped = map[chars[next]], supportsGlyph(mapped) {
             return (String(mapped), next + 1, true)
         }
 
@@ -571,14 +587,18 @@ public enum MathExpressionRenderer {
         return nil
     }
 
-    private static func convertString(_ text: String, using map: [Character: Character]) -> String? {
+    private static func convertString(
+        _ text: String,
+        using map: [Character: Character],
+        supportsGlyph: (Character) -> Bool
+    ) -> String? {
         guard !text.isEmpty else { return nil }
         var out = ""
         out.reserveCapacity(text.count)
         for ch in text {
             if ch == " " {
                 out.append(" ")
-            } else if let mapped = map[ch] {
+            } else if let mapped = map[ch], supportsGlyph(mapped) {
                 out.append(mapped)
             } else {
                 return nil

@@ -136,7 +136,7 @@ private final class GlyphLineCache {
     func startIncrementalWarmupIfNeeded() {
         guard !hasStartedWarmup else { return }
         hasStartedWarmup = true
-        let allTexts = SymbolCatalog.all.map(\.displayGlyph)
+        let allTexts = SymbolCatalog.available.map(\.displayGlyph)
         Task { @MainActor in
             let batchSize = 60
             var idx = 0
