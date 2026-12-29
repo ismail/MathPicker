@@ -93,9 +93,9 @@ jobs:
       - name: Verify DMG layout and contents
         run: |
           DMG="build/MathPicker-${{ steps.version.outputs.version }}.dmg"
-          ATTACH_OUT="$(hdiutil attach -readonly -noverify -noautoopen "$DMG")"
+          ATTACH_OUT="$(diskutil image attach --readOnly "$DMG")"
           MOUNT_DIR="$(echo "$ATTACH_OUT" | sed -n 's|.*\(/Volumes/.*\)|\1|p' | tail -n 1)"
-          trap 'hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null || true' EXIT
+          trap 'diskutil eject "$MOUNT_DIR" >/dev/null 2>&1 || diskutil eject force "$MOUNT_DIR" >/dev/null 2>&1 || true' EXIT
 
           ls -la "$MOUNT_DIR"
           codesign --verify --deep --strict "$MOUNT_DIR/MathPicker.app"

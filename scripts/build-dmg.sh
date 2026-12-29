@@ -13,7 +13,7 @@ MOUNT_DIR=""
 
 cleanup() {
     if [[ -n "$MOUNT_DIR" && -d "$MOUNT_DIR" ]]; then
-        hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null || hdiutil detach "$MOUNT_DIR" -force -quiet 2>/dev/null || true
+        diskutil eject "$MOUNT_DIR" >/dev/null 2>&1 || diskutil eject force "$MOUNT_DIR" >/dev/null 2>&1 || true
     fi
     rm -rf "$WORK_DIR"
 }
@@ -78,38 +78,36 @@ codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "Generating HiDPI DMG background artwork..."
 swift "$ROOT_DIR/scripts/generate_dmg_background.swift" "$BG_DIR" "$VERSION"
-mkdir -p "$STAGE_DIR/.background"
 /usr/bin/tiffutil -cathidpicheck \
     "$BG_DIR/background_1x.png" \
     "$BG_DIR/background_2x.png" \
-    -out "$STAGE_DIR/.background/background.tiff"
-
-# Standard drag-and-drop Applications symlink
-ln -s /Applications "$STAGE_DIR/Applications"
+    -out "$BG_DIR/background.tiff"
 
 # Ensure no stale volume with the same name is mounted
 if [[ -d "/Volumes/$VOLUME_NAME" ]]; then
-    hdiutil detach "/Volumes/$VOLUME_NAME" -quiet 2>/dev/null || hdiutil detach "/Volumes/$VOLUME_NAME" -force -quiet 2>/dev/null || true
+    diskutil eject "/Volumes/$VOLUME_NAME" >/dev/null 2>&1 || diskutil eject force "/Volumes/$VOLUME_NAME" >/dev/null 2>&1 || true
 fi
 
-echo "Creating temporary writable disk image..."
-hdiutil create \
-    -srcfolder "$STAGE_DIR" \
-    -volname "$VOLUME_NAME" \
-    -fs HFS+ \
-    -fsargs "-c c=64,a=16,e=16" \
-    -format UDRW \
-    -size 64m \
+echo "Creating temporary writable APFS disk image..."
+diskutil image create blank \
+    --format RAW \
+    --size 64m \
+    --volumeName "$VOLUME_NAME" \
+    --fs APFS \
     "$RW_DMG" >/dev/null
 
-echo "Mounting disk image to configure Finder window layout..."
-ATTACH_OUT="$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG")"
+echo "Mounting disk image to populate and configure Finder window layout..."
+ATTACH_OUT="$(diskutil image attach "$RW_DMG")"
 MOUNT_DIR="$(echo "$ATTACH_OUT" | sed -n 's|.*\(/Volumes/.*\)|\1|p' | tail -n 1)"
 if [[ -z "$MOUNT_DIR" || ! -d "$MOUNT_DIR" ]]; then
     echo "ERROR: Failed to determine mounted DMG path." >&2
     exit 1
 fi
 
+ditto "$APP_BUNDLE" "$MOUNT_DIR/$APP_NAME.app"
+mkdir -p "$MOUNT_DIR/.background"
+cp "$BG_DIR/background.tiff" "$MOUNT_DIR/.background/background.tiff"
+ln -s /Applications "$MOUNT_DIR/Applications"
 mkdir -p "$MOUNT_DIR/.fseventsd"
 touch "$MOUNT_DIR/.fseventsd/no_log"
 rm -rf "$MOUNT_DIR/.Trashes"
@@ -177,24 +175,24 @@ if command -v SetFile >/dev/null 2>&1; then
 fi
 sync
 
-echo "Detaching writable image..."
+echo "Ejecting writable image..."
 for _ in 1 2 3 4 5; do
-    if hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null; then
+    if diskutil eject "$MOUNT_DIR" >/dev/null 2>&1; then
         MOUNT_DIR=""
         break
     fi
     sleep 1
 done
 if [[ -n "$MOUNT_DIR" ]]; then
-    hdiutil detach "$MOUNT_DIR" -force -quiet
+    diskutil eject force "$MOUNT_DIR" >/dev/null
     MOUNT_DIR=""
 fi
 
 mkdir -p "$OUTPUT_DIR"
 rm -f "$OUTPUT_DMG"
 
-echo "Compressing final read-only DMG..."
-hdiutil convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -o "$OUTPUT_DMG" >/dev/null
+echo "Compressing final read-only DMG (ULFO / LZFSE)..."
+diskutil image create from --format ULFO "$RW_DMG" "$OUTPUT_DMG" >/dev/null
 
 if [[ "$RESOLVED_IDENTITY" == "Developer ID Application:"* ]]; then
     echo "Signing DMG with Developer ID..."
@@ -202,7 +200,7 @@ if [[ "$RESOLVED_IDENTITY" == "Developer ID Application:"* ]]; then
 fi
 
 echo "Verifying DMG integrity..."
-hdiutil verify "$OUTPUT_DMG" >/dev/null
+diskutil image info "$OUTPUT_DMG" >/dev/null
 
 # Also ensure Finder's Spotlight/LaunchServices only tracks the installed app
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
