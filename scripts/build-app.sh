@@ -55,10 +55,15 @@ codesign --verify --deep --strict "$APP_BUNDLE"
 echo "Created verified app bundle: $APP_BUNDLE"
 
 if [[ "${1:-}" == "--install" ]]; then
+    LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     INSTALL_DIR="$HOME/Applications"
     mkdir -p "$INSTALL_DIR"
     rm -rf "$INSTALL_DIR/$APP_NAME.app"
     ditto "$APP_BUNDLE" "$INSTALL_DIR/$APP_NAME.app"
     touch "$INSTALL_DIR/$APP_NAME.app"
+    # Remove the staging bundle so LaunchServices/TCC only ever sees the installed signed app.
+    "$LSREGISTER" -u "$APP_BUNDLE" >/dev/null 2>&1 || true
+    rm -rf "$APP_BUNDLE"
+    "$LSREGISTER" -f "$INSTALL_DIR/$APP_NAME.app" >/dev/null 2>&1 || true
     echo "Installed to: $INSTALL_DIR/$APP_NAME.app"
 fi
