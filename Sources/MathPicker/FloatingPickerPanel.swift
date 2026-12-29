@@ -1,4 +1,5 @@
 import AppKit
+import MathPickerCore
 import SwiftUI
 
 /// Hosting view that allows single-click actions even when the floating panel is not the active app window.
@@ -9,8 +10,6 @@ final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
 }
 
 enum GridKeyAction {
-    case moveHorizontal(Int)
-    case moveVertical(Int)
     case copySelected
     case insertSelected
 }
@@ -19,9 +18,10 @@ enum GridKeyAction {
 final class FloatingPickerPanel: NSPanel {
     var onEscapePressed: (() -> Void)?
     var onGridKeyAction: ((GridKeyAction) -> Void)?
-    var isQueryEmpty: (() -> Bool)?
+    var onNavigationKey: ((GridNavigationKey, Bool, Bool) -> Bool)?
+    var onExitGridNavigation: (() -> Void)?
 
-    private var localKeyMonitor: Any?
+    private var localEventMonitor: Any?
 
     init<Content: View>(
         contentRect: NSRect,
@@ -78,8 +78,8 @@ final class FloatingPickerPanel: NSPanel {
     }
 
     isolated deinit {
-        if let localKeyMonitor {
-            NSEvent.removeMonitor(localKeyMonitor)
+        if let localEventMonitor {
+            NSEvent.removeMonitor(localEventMonitor)
         }
     }
 
@@ -97,16 +97,51 @@ final class FloatingPickerPanel: NSPanel {
         return textView.selectedRange().length > 0
     }
 
+    private func hasMarkedTextInFieldEditor() -> Bool {
+        guard let textView = firstResponder as? NSTextView else {
+            return false
+        }
+        return textView.hasMarkedText()
+    }
+
+    private func isCaretAtEndOfFieldEditor() -> Bool {
+        guard let textView = firstResponder as? NSTextView else {
+            return true
+        }
+        let range = textView.selectedRange()
+        let utf16Length = (textView.string as NSString).length
+        return range.length == 0 && range.location >= utf16Length
+    }
+
     private func installKeyMonitor() {
-        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isKeyWindow else {
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
+            guard let self else {
+                return event
+            }
+
+            if event.type == .leftMouseDown {
+                if event.window === self,
+                   let hitView = self.contentView?.hitTest(event.locationInWindow),
+                   hitView is NSTextView || hitView is NSTextField {
+                    self.onExitGridNavigation?()
+                }
+                return event
+            }
+
+            guard self.isKeyWindow else {
+                return event
+            }
+
+            // Never intercept navigation or Return while an IME/dead-key composition is active.
+            if self.hasMarkedTextInFieldEditor() {
                 return event
             }
 
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let primaryModifiers = modifiers.intersection([.command, .control, .option, .shift])
 
             // Cmd+C copies the highlighted symbol unless the user has text selected in the search box.
-            if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
+            if primaryModifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
                 if !self.hasSelectedTextInFieldEditor() {
                     self.onGridKeyAction?(.copySelected)
                     return nil
@@ -115,62 +150,59 @@ final class FloatingPickerPanel: NSPanel {
             }
 
             // Option+Return copies the highlighted symbol to clipboard instead of direct insert.
-            if modifiers == .option, event.keyCode == 36 || event.keyCode == 76 {
+            if primaryModifiers == .option, event.keyCode == 36 || event.keyCode == 76 {
                 self.onGridKeyAction?(.copySelected)
                 return nil
             }
 
-            // Option+Left / Option+Right navigates tiles even while typing a query.
-            if modifiers == .option {
-                switch event.keyCode {
-                case 123: // Left
-                    self.onGridKeyAction?(.moveHorizontal(-1))
-                    return nil
-                case 124: // Right
-                    self.onGridKeyAction?(.moveHorizontal(1))
-                    return nil
-                default:
-                    return event
-                }
-            }
-
             // Shift+Tab steps backward horizontally through tiles.
-            if modifiers == .shift, event.keyCode == 48 {
-                self.onGridKeyAction?(.moveHorizontal(-1))
+            if primaryModifiers == .shift, event.keyCode == 48 {
+                _ = self.onNavigationKey?(.tabBackward, self.isCaretAtEndOfFieldEditor(), event.isARepeat)
                 return nil
             }
 
-            // Ignore other modified shortcuts (Cmd+A, Cmd+V, Cmd+W, Cmd+Q, etc.).
-            guard modifiers.isDisjoint(with: [.command, .control, .option]) else {
+            // Any other modified shortcut (Cmd+A, Cmd+V, Cmd+Left, Option+Left, Shift+Left, Shift+Letter, etc.)
+            // exits grid mode and passes straight through to the search text field.
+            guard primaryModifiers.isEmpty else {
+                self.onExitGridNavigation?()
                 return event
             }
 
             switch event.keyCode {
-            case 125: // Down arrow (row down)
-                self.onGridKeyAction?(.moveVertical(1))
-                return nil
-            case 126: // Up arrow (row up)
-                self.onGridKeyAction?(.moveVertical(-1))
-                return nil
-            case 124: // Right arrow (when search box is empty)
-                if self.isQueryEmpty?() == true {
-                    self.onGridKeyAction?(.moveHorizontal(1))
+            case 125: // Down arrow
+                if self.onNavigationKey?(.down, self.isCaretAtEndOfFieldEditor(), event.isARepeat) == true {
                     return nil
                 }
                 return event
-            case 123: // Left arrow (when search box is empty)
-                if self.isQueryEmpty?() == true {
-                    self.onGridKeyAction?(.moveHorizontal(-1))
+            case 126: // Up arrow
+                if self.onNavigationKey?(.up, self.isCaretAtEndOfFieldEditor(), event.isARepeat) == true {
                     return nil
                 }
                 return event
-            case 48: // Tab (step forward)
-                self.onGridKeyAction?(.moveHorizontal(1))
+            case 124: // Right arrow
+                if self.onNavigationKey?(.right, self.isCaretAtEndOfFieldEditor(), event.isARepeat) == true {
+                    return nil
+                }
+                return event
+            case 123: // Left arrow
+                if self.onNavigationKey?(.left, self.isCaretAtEndOfFieldEditor(), event.isARepeat) == true {
+                    return nil
+                }
+                return event
+            case 48: // Tab
+                if self.onNavigationKey?(.tabForward, self.isCaretAtEndOfFieldEditor(), event.isARepeat) == true {
+                    return nil
+                }
+                return event
+            case 36, 76: // Return / Numpad Enter
+                self.onGridKeyAction?(.insertSelected)
                 return nil
             case 53: // Escape
                 self.onEscapePressed?()
                 return nil
             default:
+                // Any printable key, Backspace, Delete, etc. seamlessly returns to search editing.
+                self.onExitGridNavigation?()
                 return event
             }
         }

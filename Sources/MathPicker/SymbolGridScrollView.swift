@@ -14,6 +14,7 @@ struct SymbolGridSection: Equatable {
 struct SymbolGridScrollView: NSViewRepresentable {
     let sections: [SymbolGridSection]
     let selectedEntryID: String?
+    let isGridFocusActive: Bool
     let tooltipModel: HoverTooltipModel
     let onColumnsChanged: (Int) -> Void
     let onSelect: (MathSymbol, String, SelectionAction) -> Void
@@ -44,7 +45,11 @@ struct SymbolGridScrollView: NSViewRepresentable {
         canvas.tooltipModel = tooltipModel
         canvas.onColumnsChanged = onColumnsChanged
         canvas.onSelect = onSelect
-        canvas.update(sections: sections, selectedEntryID: selectedEntryID)
+        canvas.update(
+            sections: sections,
+            selectedEntryID: selectedEntryID,
+            isGridFocusActive: isGridFocusActive
+        )
     }
 
     func makeCoordinator() -> Coordinator {
@@ -177,6 +182,7 @@ private final class SymbolGridCanvasView: NSView {
 
     private var sections: [SymbolGridSection] = []
     private var selectedEntryID: String? = nil
+    private var isGridFocusActive: Bool = false
     private var hoveredEntryID: String? = nil
 
     private var layoutSections: [LayoutSection] = []
@@ -232,13 +238,15 @@ private final class SymbolGridCanvasView: NSView {
         }
     }
 
-    func update(sections newSections: [SymbolGridSection], selectedEntryID newSelectedID: String?) {
+    func update(sections newSections: [SymbolGridSection], selectedEntryID newSelectedID: String?, isGridFocusActive newGridFocusActive: Bool) {
         let sectionsChanged = (sections != newSections)
         let selectionChanged = (selectedEntryID != newSelectedID)
+        let focusChanged = (isGridFocusActive != newGridFocusActive)
         let oldSelectedID = selectedEntryID
 
         sections = newSections
         selectedEntryID = newSelectedID
+        isGridFocusActive = newGridFocusActive
 
         let width = enclosingScrollView?.contentView.bounds.width ?? bounds.width
         if sectionsChanged || abs(width - lastLayoutWidth) > 0.5 {
@@ -250,13 +258,15 @@ private final class SymbolGridCanvasView: NSView {
                 scrollView.reflectScrolledClipView(scrollView.contentView)
             }
             needsDisplay = true
-        } else if selectionChanged {
+        } else if selectionChanged || focusChanged {
             if let oldSelectedID, let rect = tileRect(forEntryID: oldSelectedID) {
                 setNeedsDisplay(rect.insetBy(dx: -2, dy: -2))
             }
             if let newSelectedID, let rect = tileRect(forEntryID: newSelectedID) {
                 setNeedsDisplay(rect.insetBy(dx: -2, dy: -2))
-                scrollToVisible(rect.insetBy(dx: 0, dy: -24))
+                if selectionChanged {
+                    scrollToVisible(rect.insetBy(dx: 0, dy: -24))
+                }
             }
         }
     }
@@ -455,9 +465,9 @@ private final class SymbolGridCanvasView: NSView {
         // Resolve semantic colors once for the current Light/Dark appearance.
         let idleFill = NSColor.labelColor.withAlphaComponent(0.055).cgColor
         let hoverFill = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
-        let selectedFill = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
+        let selectedFill = NSColor.controlAccentColor.withAlphaComponent(isGridFocusActive ? 0.16 : 0.10).cgColor
         let hoverStroke = NSColor.controlAccentColor.withAlphaComponent(0.40).cgColor
-        let selectedStroke = NSColor.controlAccentColor.withAlphaComponent(0.80).cgColor
+        let selectedStroke = NSColor.controlAccentColor.withAlphaComponent(isGridFocusActive ? 0.92 : 0.58).cgColor
         let glyphColor = NSColor.labelColor.cgColor
 
         let headerAttrs: [NSAttributedString.Key: Any] = [
@@ -524,7 +534,7 @@ private final class SymbolGridCanvasView: NSView {
                     ctx.fillPath()
 
                     if isSelected || isHovered {
-                        let lineW: CGFloat = isSelected ? 1.5 : 0.75
+                        let lineW: CGFloat = isSelected ? (isGridFocusActive ? 1.75 : 1.25) : 0.75
                         let insetRect = rect.insetBy(dx: lineW / 2, dy: lineW / 2)
                         let strokePath = CGPath(roundedRect: insetRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
                         ctx.addPath(strokePath)

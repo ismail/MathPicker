@@ -100,17 +100,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        panel.isQueryEmpty = { [weak self] in
-            self?.viewModel.query.isEmpty ?? true
+        panel.onNavigationKey = { [weak self] key, isCaretAtEnd, isRepeat in
+            self?.viewModel.handleNavigationKey(key, isCaretAtEnd: isCaretAtEnd, isRepeat: isRepeat) ?? false
+        }
+
+        panel.onExitGridNavigation = { [weak self] in
+            self?.viewModel.exitGridNavigation()
         }
 
         panel.onGridKeyAction = { [weak self] action in
             guard let self else { return }
             switch action {
-            case .moveHorizontal(let delta):
-                self.viewModel.moveSelectionHorizontal(by: delta)
-            case .moveVertical(let rows):
-                self.viewModel.moveSelectionVertical(rows: rows)
             case .copySelected:
                 self.viewModel.chooseSelected(action: .copyToClipboard)
             case .insertSelected:

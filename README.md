@@ -36,8 +36,8 @@ A lightweight, native Swift floating mathematical symbol picker and inline LaTeX
 | Toggle floating picker | `⌃⌥Space` or click `∂` in the menu bar |
 | Insert symbol / expression directly | Click or `Return` |
 | Copy to clipboard instead | `⌥`-click, `⌥↩`, or `⌘C` |
-| Move by grid rows | `↑` / `↓` |
-| Step across tiles | `Tab` / `⇧Tab` (or `←`/`→` when empty, `⌥←`/`⌥→` while typing) |
+| Navigate symbol grid | `↓` (or `→` at end of query) enters grid mode for full `↑` `↓` `←` `→` navigation; `↑` from top row or typing returns to search |
+| Cycle across tiles | `Tab` / `⇧Tab` |
 | Clear search / hide picker | `Esc` |
 | Menu bar options (Open Near Cursor, Launch at Login, Clear Recents, Quit) | Right-click `∂` in the menu bar |
 

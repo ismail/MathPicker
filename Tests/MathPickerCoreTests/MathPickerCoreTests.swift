@@ -372,4 +372,183 @@ struct MathExpressionRendererTests {
     }
 }
 
+@Suite("GridNavigationState")
+struct GridNavigationStateTests {
+    @Test("Down enters grid mode so Left/Right navigate results, and Up from top row returns to search")
+    func downEntersGridAndUpReturnsToSearch() {
+        var state = GridNavigationState()
+        state.resetForQueryChange(isSearching: true)
+        #expect(state.selectedIndex == 0)
+        #expect(state.hasSelection == true)
+        #expect(state.isNavigatingGrid == false)
+
+        let ctx = GridNavigationContext(
+            itemCount: 15,
+            columnsCount: 6,
+            isSearching: true,
+            hasTopBanner: false,
+            isCaretAtEnd: true
+        )
+
+        // While still editing search text, Left passes through to the text field.
+        #expect(state.handle(.left, context: ctx) == false)
+        #expect(state.isNavigatingGrid == false)
+
+        // Down enters grid mode on row 1, col 0.
+        #expect(state.handle(.down, context: ctx) == true)
+        #expect(state.isNavigatingGrid == true)
+        #expect(state.selectedIndex == 6)
+
+        // Left and Right now navigate the 2D grid freely.
+        #expect(state.handle(.right, context: ctx) == true)
+        #expect(state.selectedIndex == 7)
+        #expect(state.handle(.right, context: ctx) == true)
+        #expect(state.selectedIndex == 8)
+        #expect(state.handle(.left, context: ctx) == true)
+        #expect(state.selectedIndex == 7)
+
+        // Up moves from row 1 col 1 to row 0 col 1 (still in grid mode).
+        #expect(state.handle(.up, context: ctx) == true)
+        #expect(state.selectedIndex == 1)
+        #expect(state.isNavigatingGrid == true)
+
+        // Up again from row 0 exits grid mode cleanly back to search editing.
+        #expect(state.handle(.up, context: ctx) == true)
+        #expect(state.isNavigatingGrid == false)
+        #expect(state.selectedIndex == 1)
+
+        // Back in search editing mode, Left passes through to move the text caret.
+        #expect(state.handle(.left, context: ctx) == false)
+    }
+
+    @Test("Fresh Right at end of query enters grid mode without overshooting on key repeat or mid-string edits")
+    func rightAtEndAndMidStringEditing() {
+        var state = GridNavigationState()
+        state.resetForQueryChange(isSearching: true)
+
+        // Caret in the middle of the query: Right stays in text editing.
+        let midCtx = GridNavigationContext(
+            itemCount: 10,
+            columnsCount: 6,
+            isSearching: true,
+            hasTopBanner: false,
+            isCaretAtEnd: false
+        )
+        #expect(state.handle(.right, context: midCtx) == false)
+        #expect(state.isNavigatingGrid == false)
+
+        // Auto-repeating Right reaching end of text must not overshoot into the grid.
+        let repeatEndCtx = GridNavigationContext(
+            itemCount: 10,
+            columnsCount: 6,
+            isSearching: true,
+            hasTopBanner: false,
+            isCaretAtEnd: true,
+            isRepeat: true
+        )
+        #expect(state.handle(.right, context: repeatEndCtx) == false)
+        #expect(state.isNavigatingGrid == false)
+
+        // A fresh Right tap at the end of the query enters grid mode on match #2 (index 1).
+        let freshEndCtx = GridNavigationContext(
+            itemCount: 10,
+            columnsCount: 6,
+            isSearching: true,
+            hasTopBanner: false,
+            isCaretAtEnd: true,
+            isRepeat: false
+        )
+        #expect(state.handle(.right, context: freshEndCtx) == true)
+        #expect(state.isNavigatingGrid == true)
+        #expect(state.selectedIndex == 1)
+
+        // Left walks back to index 0; holding Left clamps at 0; a fresh Left at 0 returns to text editing.
+        #expect(state.handle(.left, context: freshEndCtx) == true)
+        #expect(state.selectedIndex == 0)
+        #expect(state.isNavigatingGrid == true)
+
+        #expect(state.handle(.left, context: repeatEndCtx) == true)
+        #expect(state.selectedIndex == 0)
+        #expect(state.isNavigatingGrid == true)
+
+        #expect(state.handle(.left, context: freshEndCtx) == false)
+        #expect(state.isNavigatingGrid == false)
+    }
+
+    @Test("Handles 1-row results, single-item results, top expression banner, and empty browse mode")
+    func edgeCasesAndTopBanner() {
+        // 1-row search results (4 items, 6 cols): Down still activates grid mode so Right works.
+        var oneRow = GridNavigationState()
+        oneRow.resetForQueryChange(isSearching: true)
+        let oneRowCtx = GridNavigationContext(
+            itemCount: 4,
+            columnsCount: 6,
+            isSearching: true,
+            hasTopBanner: false,
+            isCaretAtEnd: false
+        )
+        #expect(oneRow.handle(.down, context: oneRowCtx) == true)
+        #expect(oneRow.isNavigatingGrid == true)
+        #expect(oneRow.selectedIndex == 0)
+        #expect(oneRow.handle(.right, context: oneRowCtx) == true)
+        #expect(oneRow.selectedIndex == 1)
+
+        // Single-item search: Right at end does not trap focus in grid mode.
+        var single = GridNavigationState()
+        single.resetForQueryChange(isSearching: true)
+        let singleCtx = GridNavigationContext(
+            itemCount: 1,
+            columnsCount: 6,
+            isSearching: true,
+            hasTopBanner: false,
+            isCaretAtEnd: true
+        )
+        #expect(single.handle(.right, context: singleCtx) == false)
+        #expect(single.isNavigatingGrid == false)
+
+        // Expression banner at index 0 + 8 grid matches below (indices 1...8).
+        var banner = GridNavigationState()
+        banner.resetForQueryChange(isSearching: true)
+        let bannerCtx = GridNavigationContext(
+            itemCount: 9,
+            columnsCount: 6,
+            isSearching: true,
+            hasTopBanner: true,
+            isCaretAtEnd: true
+        )
+        #expect(banner.handle(.down, context: bannerCtx) == true)
+        #expect(banner.selectedIndex == 1)
+        #expect(banner.handle(.right, context: bannerCtx) == true)
+        #expect(banner.selectedIndex == 2)
+        #expect(banner.handle(.down, context: bannerCtx) == true)
+        #expect(banner.selectedIndex == 8) // snaps to last item on partial row
+        #expect(banner.handle(.up, context: bannerCtx) == true)
+        #expect(banner.selectedIndex == 2)
+        #expect(banner.handle(.up, context: bannerCtx) == true)
+        #expect(banner.selectedIndex == 0) // back to expression banner
+        #expect(banner.isNavigatingGrid == true)
+        #expect(banner.handle(.up, context: bannerCtx) == true)
+        #expect(banner.isNavigatingGrid == false) // exits back to search bar
+
+        // Empty query browse mode: Right/Left immediately navigate the grid.
+        var browse = GridNavigationState()
+        browse.resetForQueryChange(isSearching: false)
+        let browseCtx = GridNavigationContext(
+            itemCount: 20,
+            columnsCount: 6,
+            isSearching: false,
+            hasTopBanner: false,
+            isCaretAtEnd: true
+        )
+        #expect(browse.handle(.right, context: browseCtx) == true)
+        #expect(browse.hasSelection == true)
+        #expect(browse.selectedIndex == 0)
+        #expect(browse.handle(.right, context: browseCtx) == true)
+        #expect(browse.selectedIndex == 1)
+        #expect(browse.handle(.up, context: browseCtx) == true)
+        #expect(browse.hasSelection == false)
+        #expect(browse.isNavigatingGrid == false)
+    }
+}
+
 

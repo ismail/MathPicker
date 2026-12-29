@@ -73,6 +73,7 @@ struct PickerContentView: View {
                     ExpressionCardView(
                         symbol: expression,
                         isSelected: viewModel.selectedEntryID == entryID,
+                        isGridFocusActive: viewModel.isNavigatingGrid,
                         onSelect: { action in
                             tooltipModel.hideAll()
                             viewModel.selectedIndex = 0
@@ -90,6 +91,7 @@ struct PickerContentView: View {
                     SymbolGridScrollView(
                         sections: currentGridSections,
                         selectedEntryID: viewModel.selectedEntryID,
+                        isGridFocusActive: viewModel.isNavigatingGrid,
                         tooltipModel: tooltipModel,
                         onColumnsChanged: { cols in
                             if viewModel.gridColumnsCount != cols {
@@ -188,6 +190,7 @@ struct PickerContentView: View {
         .padding(.vertical, 7)
         .contentShape(Capsule())
         .onTapGesture {
+            viewModel.exitGridNavigation()
             onRequestKeyFocus()
             searchFocused = true
         }
@@ -268,6 +271,7 @@ private struct HoverTooltipOverlay: View {
 private struct ExpressionCardView: View {
     let symbol: MathSymbol
     let isSelected: Bool
+    let isGridFocusActive: Bool
     let onSelect: (SelectionAction) -> Void
 
     @State private var isHovering = false
@@ -295,12 +299,12 @@ private struct ExpressionCardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isHovering ? Color.accentColor.opacity(0.16) : (isSelected ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.05)))
+                    .fill(isHovering ? Color.accentColor.opacity(0.16) : (isSelected ? Color.accentColor.opacity(isGridFocusActive ? 0.15 : 0.10) : Color.primary.opacity(0.05)))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .strokeBorder(
-                                isSelected ? Color.accentColor.opacity(0.75) : (isHovering ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08)),
-                                lineWidth: isSelected ? 1.5 : 0.75
+                                isSelected ? Color.accentColor.opacity(isGridFocusActive ? 0.90 : 0.60) : (isHovering ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08)),
+                                lineWidth: isSelected ? (isGridFocusActive ? 1.75 : 1.25) : 0.75
                             )
                     )
             )

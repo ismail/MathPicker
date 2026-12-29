@@ -26,21 +26,29 @@ final class PickerViewModel {
         }
     }
 
-    var selectedIndex: Int = 0 {
-        didSet {
-            if oldValue != selectedIndex {
+    private var navigationState = GridNavigationState()
+
+    var selectedIndex: Int {
+        get { navigationState.selectedIndex }
+        set {
+            if navigationState.selectedIndex != newValue {
+                navigationState.selectedIndex = newValue
                 updateSelectedEntry()
             }
         }
     }
 
-    var hasKeyboardSelection: Bool = false {
-        didSet {
-            if oldValue != hasKeyboardSelection {
+    var hasKeyboardSelection: Bool {
+        get { navigationState.hasSelection }
+        set {
+            if navigationState.hasSelection != newValue {
+                navigationState.hasSelection = newValue
                 updateSelectedEntry()
             }
         }
     }
+
+    private(set) var isNavigatingGrid: Bool = false
 
     var gridColumnsCount: Int = 6
     private(set) var renderedExpressionSymbol: MathSymbol? = nil
@@ -111,79 +119,35 @@ final class PickerViewModel {
         return true
     }
 
-    func moveSelectionHorizontal(by delta: Int) {
-        let count = visibleEntries.count
-        guard count > 0 else { return }
-        if !isSearching && !hasKeyboardSelection {
-            hasKeyboardSelection = true
-            selectedIndex = delta >= 0 ? 0 : count - 1
-            return
-        }
-        let next = (selectedIndex + delta) % count
-        selectedIndex = next < 0 ? next + count : next
+    @discardableResult
+    func handleNavigationKey(
+        _ key: GridNavigationKey,
+        isCaretAtEnd: Bool,
+        isRepeat: Bool
+    ) -> Bool {
+        let context = GridNavigationContext(
+            itemCount: visibleEntries.count,
+            columnsCount: gridColumnsCount,
+            isSearching: isSearching,
+            hasTopBanner: isSearching && renderedExpressionSymbol != nil,
+            isCaretAtEnd: isCaretAtEnd,
+            isRepeat: isRepeat
+        )
+        let consumed = navigationState.handle(key, context: context)
+        syncNavigationState()
+        return consumed
     }
 
-    func moveSelectionVertical(rows: Int) {
-        let count = visibleEntries.count
-        guard count > 0 else { return }
-        let cols = max(1, gridColumnsCount)
-
-        if !isSearching && !hasKeyboardSelection {
-            hasKeyboardSelection = true
-            selectedIndex = rows >= 0 ? 0 : count - 1
-            return
-        }
-
-        // Handle full-width rendered expression banner at index 0 cleanly.
-        if isSearching && renderedExpressionSymbol != nil {
-            if selectedIndex == 0 {
-                if count == 1 { return }
-                selectedIndex = rows > 0 ? 1 : (count - 1)
-                return
-            }
-            let gridIndex = selectedIndex - 1
-            let gridCount = count - 1
-            let targetGridIndex = gridIndex + rows * cols
-            if targetGridIndex < 0 {
-                selectedIndex = 0
-                return
-            }
-            if targetGridIndex < gridCount {
-                selectedIndex = targetGridIndex + 1
-                return
-            }
-            let currentRow = gridIndex / cols
-            let lastRow = (gridCount - 1) / cols
-            if currentRow < lastRow {
-                selectedIndex = count - 1
-            } else {
-                selectedIndex = 0
-            }
-            return
-        }
-
-        let target = selectedIndex + rows * cols
-        if target >= 0 && target < count {
-            selectedIndex = target
-        } else if rows > 0 {
-            let currentRow = selectedIndex / cols
-            let lastRow = (count - 1) / cols
-            if currentRow < lastRow {
-                selectedIndex = count - 1
-            } else {
-                selectedIndex = min(selectedIndex % cols, count - 1)
-            }
-        } else {
-            let col = selectedIndex % cols
-            let lastRowStart = ((count - 1) / cols) * cols
-            selectedIndex = min(lastRowStart + col, count - 1)
-        }
+    func exitGridNavigation() {
+        guard navigationState.isNavigatingGrid else { return }
+        navigationState.exitGridNavigation(isSearching: isSearching)
+        syncNavigationState()
     }
 
     func clearQuery() {
         query = ""
-        hasKeyboardSelection = false
-        selectedIndex = 0
+        navigationState.resetForQueryChange(isSearching: false)
+        syncNavigationState()
     }
 
     func clearRecents() {
@@ -224,8 +188,14 @@ final class PickerViewModel {
         }
 
         rebuildVisibleEntries()
-        selectedIndex = 0
-        hasKeyboardSelection = isSearching
+        navigationState.resetForQueryChange(isSearching: isSearching)
+        syncNavigationState()
+    }
+
+    private func syncNavigationState() {
+        if isNavigatingGrid != navigationState.isNavigatingGrid {
+            isNavigatingGrid = navigationState.isNavigatingGrid
+        }
         updateSelectedEntry()
     }
 
