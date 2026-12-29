@@ -2,6 +2,8 @@
 
 A lightweight, native Swift floating mathematical symbol picker and inline LaTeX-to-Unicode converter for **macOS 27.0+**, modeled after the macOS Emoji Picker. No TeX installation required.
 
+![MathPicker Demo](docs/demo.gif)
+
 ## Highlights
 
 - **Menu-bar-only floating panel** (`LSUIElement`, no Dock icon): opens right beside your active text cursor (via Accessibility, falling back to the mouse cursor) across Spaces and full-screen apps.
