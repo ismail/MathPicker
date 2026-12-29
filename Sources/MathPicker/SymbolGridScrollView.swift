@@ -191,8 +191,8 @@ private final class SymbolGridCanvasView: NSView {
     private var lastLayoutWidth: CGFloat = 0
     private var trackingArea: NSTrackingArea?
 
-    private static let headerFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
-    private static let hintFont = NSFont.systemFont(ofSize: 10.5, weight: .regular)
+    private static let headerFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+    private static let hintFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -472,12 +472,12 @@ private final class SymbolGridCanvasView: NSView {
 
         let headerAttrs: [NSAttributedString.Key: Any] = [
             .font: Self.headerFont,
-            .foregroundColor: NSColor.tertiaryLabelColor,
+            .foregroundColor: NSColor.labelColor.withAlphaComponent(0.76),
             .kern: 0.4,
         ]
         let hintAttrs: [NSAttributedString.Key: Any] = [
             .font: Self.hintFont,
-            .foregroundColor: NSColor.tertiaryLabelColor,
+            .foregroundColor: NSColor.labelColor.withAlphaComponent(0.60),
         ]
 
         let minY = dirtyRect.minY

@@ -201,13 +201,13 @@ struct PickerContentView: View {
         VStack(spacing: 8) {
             Image(systemName: "function")
                 .font(.system(size: 26, weight: .light))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             Text("No matching symbols")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.85))
             Text("Try “infinite”, “x^2 x^3”, “\\mathcal{F}_t”, or “\\hat{x}”")
                 .font(.system(size: 11.5))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -292,7 +292,7 @@ private struct ExpressionCardView: View {
 
                 Text("↵ insert · ⌥ copy")
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
