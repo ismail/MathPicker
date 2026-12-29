@@ -344,11 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hintItem.isEnabled = false
             menu.addItem(hintItem)
 
-            if AutoPaster.isAccessibilityGranted {
-                let accessItem = NSMenuItem(title: "Auto-Insert: Enabled", action: nil, keyEquivalent: "")
-                accessItem.isEnabled = false
-                menu.addItem(accessItem)
-            } else {
+            if !AutoPaster.isAccessibilityGranted {
                 let accessItem = NSMenuItem(
                     title: "Enable Auto-Insert (Accessibility)…",
                     action: #selector(requestAccessibilityAction),
