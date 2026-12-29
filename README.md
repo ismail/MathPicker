@@ -56,7 +56,12 @@ swift test -c release
 # Build and install MathPicker.app into ~/Applications
 ./scripts/build-app.sh --install
 open ~/Applications/MathPicker.app
+
+# Build a drag-and-drop DMG release locally (outputs build/MathPicker-1.0.dmg)
+./scripts/build-dmg.sh 1.0
 ```
+
+Pushing a version tag (e.g. `git tag v1.0 && git push origin v1.0`) triggers [release.yml](.github/workflows/release.yml) on GitHub Actions to run tests, package `MathPicker-<version>.dmg` with its SHA-256 checksum, and publish a GitHub Release (with optional Developer ID signing and notarization via repository secrets).
 
 On first use, grant Accessibility access in **System Settings → Privacy & Security → Accessibility** when prompted so MathPicker can position at your text caret and insert symbols directly into the active window.
 
@@ -65,7 +70,7 @@ On first use, grant Accessibility access in **System Settings → Privacy & Secu
 - `Sources/MathPickerCore/` — symbol catalog (`GeneratedSymbolCatalog.swift`), byte-level search engine (`SymbolSearchEngine.swift`), inline LaTeX-to-Unicode renderer (`MathExpressionRenderer.swift`), and frecency store (`RecentsStore.swift`).
 - `Sources/MathPicker/` — floating `NSPanel` (`FloatingPickerPanel.swift`), SwiftUI picker view (`PickerContentView.swift`), caret positioning (`CaretPositioner.swift`), direct Unicode inserter (`AutoPaster.swift`), global hotkey (`GlobalHotKey.swift`), and menu bar app delegate (`AppDelegate.swift`).
 - `Tests/MathPickerCoreTests/` — Swift Testing suite covering catalog integrity, search ranking, frecency, and expression rendering.
-- `scripts/` — `generate_catalog.py` (regenerates the validated 1,111-symbol catalog using Python's `unicodedata`), `generate_icon.swift` (renders `AppIcon.icns`), `setup-signing.sh`, and `build-app.sh`.
+- `scripts/` — `generate_catalog.py` (regenerates the validated 1,111-symbol catalog using Python's `unicodedata`), `generate_icon.swift` (renders `AppIcon.icns`), `generate_dmg_background.swift` (renders HiDPI DMG installer artwork), `setup-signing.sh`, `build-app.sh`, and `build-dmg.sh`.
 
 ## License
 

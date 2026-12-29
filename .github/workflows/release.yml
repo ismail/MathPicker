@@ -1,0 +1,210 @@
+name: Release DMG
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version string for dry-run DMG artifact (e.g. 1.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, test, and package macOS DMG
+    runs-on: xcode-27
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain versions
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Resolve release version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            IS_TAG="true"
+          else
+            VERSION="${INPUT_VERSION:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)}"
+            TAG="v${VERSION}"
+            IS_TAG="false"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_tag=${IS_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag=${TAG}, version=${VERSION}, is_tag=${IS_TAG}"
+
+      - name: Run release test suite
+        run: swift test -c release
+
+      - name: Import Developer ID signing certificate (optional)
+        id: signing
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          if [[ -z "${APPLE_CERTIFICATE_P12:-}" || -z "${APPLE_CERTIFICATE_PASSWORD:-}" || -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "No Developer ID signing secrets configured; building with ad-hoc signature."
+            exit 0
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/mathpicker-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          CERT_PATH="$RUNNER_TEMP/dev-id.p12"
+
+          printf '%s' "$APPLE_CERTIFICATE_P12" | base64 --decode > "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+
+          rm -f "$CERT_PATH"
+          echo "keychain_path=${KEYCHAIN_PATH}" >> "$GITHUB_OUTPUT"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+      - name: Build MathPicker DMG
+        env:
+          SIGN_IDENTITY: ${{ steps.signing.outputs.signed == 'true' && secrets.APPLE_SIGNING_IDENTITY || '-' }}
+        run: |
+          ./scripts/build-dmg.sh "${{ steps.version.outputs.version }}"
+
+      - name: Verify DMG layout and contents
+        run: |
+          DMG="build/MathPicker-${{ steps.version.outputs.version }}.dmg"
+          ATTACH_OUT="$(hdiutil attach -readonly -noverify -noautoopen "$DMG")"
+          MOUNT_DIR="$(echo "$ATTACH_OUT" | sed -n 's|.*\(/Volumes/.*\)|\1|p' | tail -n 1)"
+          trap 'hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null || true' EXIT
+
+          ls -la "$MOUNT_DIR"
+          codesign --verify --deep --strict "$MOUNT_DIR/MathPicker.app"
+          test -L "$MOUNT_DIR/Applications"
+          test -f "$MOUNT_DIR/.background/background.tiff"
+          test -f "$MOUNT_DIR/.VolumeIcon.icns"
+
+          python3 - "$MOUNT_DIR/.DS_Store" <<'PY'
+          import plistlib, struct, sys
+          data = open(sys.argv[1], "rb").read()
+          i = data.find(b"icvpblob")
+          assert i != -1, "Missing icvp record in .DS_Store"
+          n = struct.unpack(">I", data[i+8:i+12])[0]
+          icvp = plistlib.loads(data[i+12:i+12+n])
+          assert icvp.get("backgroundType") == 2, f"Expected backgroundType=2, got {icvp.get('backgroundType')}"
+          assert "backgroundImageAlias" in icvp, "Missing backgroundImageAlias in .DS_Store"
+          print("Verified .DS_Store:", {k: (f"<{len(v)} bytes>" if isinstance(v, bytes) else v) for k, v in icvp.items()})
+          PY
+
+      - name: Notarize and staple DMG (optional)
+        id: notarize
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+        run: |
+          if [[ -z "${APPLE_NOTARY_KEY_ID:-}" || -z "${APPLE_NOTARY_ISSUER_ID:-}" || -z "${APPLE_NOTARY_KEY_P8:-}" ]]; then
+            echo "notarized=false" >> "$GITHUB_OUTPUT"
+            echo "No notarization secrets configured; skipping notarytool."
+            exit 0
+          fi
+
+          DMG="build/MathPicker-${{ steps.version.outputs.version }}.dmg"
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
+          if printf '%s' "$APPLE_NOTARY_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "$APPLE_NOTARY_KEY_P8" > "$KEY_PATH"
+          else
+            printf '%s' "$APPLE_NOTARY_KEY_P8" | base64 --decode > "$KEY_PATH"
+          fi
+
+          xcrun notarytool submit "$DMG" \
+            --key "$KEY_PATH" \
+            --key-id "$APPLE_NOTARY_KEY_ID" \
+            --issuer "$APPLE_NOTARY_ISSUER_ID" \
+            --wait
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          rm -f "$KEY_PATH"
+          echo "notarized=true" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SHA-256 checksum
+        id: checksum
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          DMG_NAME="MathPicker-${VERSION}.dmg"
+          (cd build && shasum -a 256 "$DMG_NAME" > "${DMG_NAME}.sha256")
+          SHA="$(awk '{print $1}' "build/${DMG_NAME}.sha256")"
+          echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+          cat "build/${DMG_NAME}.sha256"
+
+      - name: Upload DMG workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MathPicker-${{ steps.version.outputs.version }}-dmg
+          path: |
+            build/MathPicker-${{ steps.version.outputs.version }}.dmg
+            build/MathPicker-${{ steps.version.outputs.version }}.dmg.sha256
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: steps.version.outputs.is_tag == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA256: ${{ steps.checksum.outputs.sha256 }}
+          NOTARIZED: ${{ steps.notarize.outputs.notarized }}
+        run: |
+          DMG="build/MathPicker-${VERSION}.dmg"
+          SHA_FILE="build/MathPicker-${VERSION}.dmg.sha256"
+
+          SIGN_NOTE=""
+          if [[ "${NOTARIZED}" != "true" ]]; then
+            SIGN_NOTE=$'\n> **Note:** This build is ad-hoc signed (not notarized with an Apple Developer ID). If macOS Gatekeeper blocks opening it, run `xattr -cr /Applications/MathPicker.app` after dragging it to Applications.\n'
+          fi
+
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ### Install
+          1. Download **MathPicker-${VERSION}.dmg** below and open it.
+          2. Drag **MathPicker.app** into **Applications**.
+          3. Launch MathPicker and grant **Accessibility** permission in **System Settings → Privacy & Security → Accessibility** for direct auto-insert and caret positioning.
+          ${SIGN_NOTE}
+          ### Requirements & Verification
+          - **macOS 27.0+** (Apple Silicon)
+          - **SHA-256:** \`${SHA256}\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" "$SHA_FILE" --clobber
+            gh release edit "$TAG" --title "MathPicker ${VERSION}" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG" "$DMG" "$SHA_FILE" \
+              --title "MathPicker ${VERSION}" \
+              --notes "$(cat "$NOTES_FILE")" \
+              --generate-notes
+          fi
+
+      - name: Clean up temporary signing keychain
+        if: always() && steps.signing.outputs.keychain_path != ''
+        run: security delete-keychain "${{ steps.signing.outputs.keychain_path }}" || true
